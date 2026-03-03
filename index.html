@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ዲጂታል መገናኛ ደብተር - Cloud Sync v2.0</title>
+    
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+
+    <style>
+        :root {
+            --neon-cyan: #0ff;
+            --dark-bg: #0a0a0a;
+            --card-bg: #1a1a1a;
+            --text-color: #e0e0e0;
+            --notif-red: #ff0055;
+        }
+
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background-color: var(--dark-bg);
+            color: var(--text-color);
+            margin: 0; padding: 15px;
+            display: flex; flex-direction: column; align-items: center;
+        }
+
+        .main-card {
+            width: 100%; max-width: 800px;
+            background: var(--card-bg); border-radius: 15px; padding: 20px;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.2);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+        }
+
+        h1, h2 { text-align: center; color: var(--neon-cyan); text-shadow: 0 0 8px var(--neon-cyan); }
+
+        /* Student Grid */
+        .grid-container {
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+            gap: 12px; margin: 20px 0;
+        }
+
+        .student-btn {
+            width: 100%; background: transparent; border: 2px solid var(--neon-cyan);
+            color: var(--neon-cyan); padding: 10px; border-radius: 8px;
+            cursor: pointer; font-weight: bold; transition: 0.3s;
+        }
+        .student-btn:hover { background: var(--neon-cyan); color: black; box-shadow: 0 0 10px var(--neon-cyan); }
+
+        /* Chat Styles */
+        #chatPage { display: none; }
+        .input-group { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+        
+        textarea {
+            width: 100%; height: 80px; background: #000; color: white;
+            border: 1px solid var(--neon-cyan); padding: 10px; border-radius: 5px; outline: none; font-size: 16px;
+        }
+
+        .controls { display: flex; gap: 10px; align-items: center; }
+        
+        .voice-btn {
+            background: transparent; border: 1px solid var(--neon-cyan);
+            color: var(--neon-cyan); width: 45px; height: 45px; border-radius: 50%;
+            cursor: pointer; font-size: 1.2rem; display: flex; align-items: center; justify-content: center;
+        }
+        .voice-btn.active { background: var(--notif-red); color: white; border-color: var(--notif-red); animation: pulse 1s infinite; }
+
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+
+        .action-btn {
+            flex: 1; background: var(--neon-cyan); color: black; border: none;
+            padding: 12px; border-radius: 5px; cursor: pointer; font-weight: bold;
+        }
+
+        /* Message Bubbles */
+        .message-bubble {
+            position: relative; padding: 12px; margin: 10px 0; border-radius: 10px;
+            border: 1px solid #333; line-height: 1.4; word-wrap: break-word;
+        }
+        .teacher-msg { background: rgba(0, 255, 255, 0.05); border-left: 4px solid var(--neon-cyan); }
+        .parent-msg { background: rgba(57, 255, 20, 0.05); border-left: 4px solid #39ff14; }
+
+        .del-btn {
+            position: absolute; top: 5px; right: 10px; color: var(--notif-red);
+            cursor: pointer; font-size: 1.2rem; font-weight: bold; opacity: 0.6;
+        }
+        .del-btn:hover { opacity: 1; }
+
+        select { background: #000; color: white; border: 1px solid var(--neon-cyan); padding: 10px; border-radius: 5px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div class="main-card" id="listPage">
+    <h1>💠 መገናኛ ደብተር (Cloud)</h1>
+    <div class="grid-container" id="studentGrid"></div>
+</div>
+
+<div class="main-card" id="chatPage">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <h2 id="studentTitle">ተማሪ #</h2>
+        <button onclick="goBack()" class="action-btn" style="flex:0; padding: 5px 15px;">ተመለስ</button>
+    </div>
+
+    <div class="input-group">
+        <select id="senderType">
+            <option value="መምህር">መምህር (Admin)</option>
+            <option value="ወላጅ">ወላጅ (Parent)</option>
+        </select>
+        <textarea id="messageBody" placeholder="መልእክት እዚህ ይጻፉ..."></textarea>
+        <div class="controls">
+            <button class="voice-btn" id="voiceBtn" onclick="toggleVoice()">🎤</button>
+            <button class="action-btn" onclick="sendMessage()">ላክ / መዝግብ</button>
+        </div>
+    </div>
+
+    <div id="chatHistory"></div>
+</div>
+
+<script>
+    // --- 1. FIREBASE INITIALIZATION ---
+    const firebaseConfig = {
+        apiKey: "AIzaSyCqJ4IhIYLDZrh3fyXd3Bj82AjbRjlHV_o",
+        authDomain: "fom-idea.firebaseapp.com",
+        databaseURL: "https://fom-idea-default-rtdb.firebaseio.com",
+        projectId: "fom-idea"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    const MASTER_PASS = "admin123";
+    let activeStudent = null;
+
+    // --- 2. GENERATE STUDENT LIST (1-50) ---
+    const grid = document.getElementById('studentGrid');
+    for (let i = 1; i <= 50; i++) {
+        const btn = document.createElement('button');
+        btn.innerText = i;
+        btn.className = 'student-btn';
+        btn.onclick = () => {
+            const pass = prompt("የተማሪ " + i + " ፓስወርድ ያስገቡ:");
+            if (pass === MASTER_PASS || pass === "p" + i) {
+                openChat(i);
+            } else if (pass !== null) {
+                alert("የተሳሳተ ፓስወርድ!");
+            }
+        };
+        grid.appendChild(btn);
+    }
+
+    // --- 3. CHAT FUNCTIONS ---
+    function openChat(id) {
+        activeStudent = id;
+        document.getElementById('listPage').style.display = 'none';
+        document.getElementById('chatPage').style.display = 'block';
+        document.getElementById('studentTitle').innerText = "ተማሪ " + id;
+        loadMessages();
+    }
+
+    function sendMessage() {
+        const text = document.getElementById('messageBody').value.trim();
+        if (!text) return;
+
+        const sender = document.getElementById('senderType').value;
+        const msgData = {
+            sender: sender,
+            text: text,
+            timestamp: firebase.database.ServerValue.TIMESTAMP,
+            timeLabel: new Date().toLocaleString('am-ET', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })
+        };
+
+        db.ref('chats/' + activeStudent).push(msgData);
+        document.getElementById('messageBody').value = "";
+    }
+
+    function loadMessages() {
+        const history = document.getElementById('chatHistory');
+        // Real-time listener: በአንድ ስልክ ሲጻፍ ሌላው ላይ ወዲያው ይታያል
+        db.ref('chats/' + activeStudent).on('value', (snapshot) => {
+            history.innerHTML = "";
+            const data = snapshot.val();
+            if (data) {
+                Object.keys(data).reverse().forEach(key => {
+                    const m = data[key];
+                    const div = document.createElement('div');
+                    div.className = `message-bubble ${m.sender === 'መምህር' ? 'teacher-msg' : 'parent-msg'}`;
+                    div.innerHTML = `
+                        <span class="del-btn" title="ይህን መልእክት ብቻ አጥፋ" onclick="deleteMsg('${key}')">×</span>
+                        <strong>${m.sender}</strong> <small style="display:block; font-size:0.7rem; opacity:0.6;">${m.timeLabel}</small>
+                        <p style="margin: 5px 0 0 0; white-space: pre-wrap;">${m.text}</p>
+                    `;
+                    history.appendChild(div);
+                });
+            }
+        });
+    }
+
+    function deleteMsg(msgKey) {
+        const pass = prompt("ይህን መልእክት ለማጥፋት ፓስወርድ ያስገቡ:");
+        if (pass === MASTER_PASS || pass === "p" + activeStudent) {
+            if (confirm("ይህንን መልእክት ብቻ ለማጥፋት እርግጠኛ ነዎት?")) {
+                db.ref('chats/' + activeStudent + '/' + msgKey).remove();
+            }
+        }
+    }
+
+    // --- 4. VOICE TYPING (አማርኛ) ---
+    let recognition;
+    function toggleVoice() {
+        window.SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!window.SpeechRecognition) return alert("የእርስዎ ብሮውዘር ድምጽን ወደ ጽሁፍ መቀየር አይችልም። እባክዎ Chrome ይጠቀሙ።");
+
+        if (!recognition) {
+            recognition = new SpeechRecognition();
+            recognition.lang = 'am-ET'; // አማርኛ
+            recognition.interimResults = true;
+            
+            recognition.onstart = () => document.getElementById('voiceBtn').classList.add('active');
+            recognition.onend = () => {
+                document.getElementById('voiceBtn').classList.remove('active');
+                recognition = null;
+            };
+
+            recognition.onresult = (e) => {
+                const transcript = Array.from(e.results).map(r => r[0].transcript).join('');
+                document.getElementById('messageBody').value = transcript;
+            };
+            recognition.start();
+        } else {
+            recognition.stop();
+        }
+    }
+
+    function goBack() {
+        if (activeStudent) db.ref('chats/' + activeStudent).off();
+        document.getElementById('listPage').style.display = 'block';
+        document.getElementById('chatPage').style.display = 'none';
+    }
+</script>
+
+</body>
+</html>
